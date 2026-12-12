@@ -1,0 +1,993 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>Naze Multi-Channel 3D Miniature Paper Stage (1080x1920 60fps)</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #17120d;
+    }
+    #out-canvas {
+      display: block;
+      width: 1080px;
+      height: 1920px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="out-canvas" width="1080" height="1920"></canvas>
+
+  <script>
+  const clamp = (v, lo = 0, hi = 1) => (v < lo ? lo : v > hi ? hi : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const lerp3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+  const smooth = (e0, e1, x) => {
+    const t = clamp((x - e0) / Math.max(1e-5, e1 - e0));
+    return t * t * (3 - 2 * t);
+  };
+  const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const easeOutQuart = (t) => 1 - Math.pow(1 - clamp(t), 4);
+  const easeOutBack = (t, s = 1.45) => {
+    t = clamp(t);
+    return 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2);
+  };
+
+  function mat4Identity() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+  function mat4Mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        o[c * 4 + r] =
+          a[0 * 4 + r] * b[c * 4 + 0] +
+          a[1 * 4 + r] * b[c * 4 + 1] +
+          a[2 * 4 + r] * b[c * 4 + 2] +
+          a[3 * 4 + r] * b[c * 4 + 3];
+      }
+    }
+    return o;
+  }
+  function mat4Perspective(fovRad, aspect, near, far) {
+    const f = 1.0 / Math.tan(fovRad / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, 2 * far * near * nf, 0
+    ]);
+  }
+  function mat4LookAt(eye, target, up) {
+    let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+    let zl = Math.hypot(zx, zy, zz) || 1;
+    zx /= zl; zy /= zl; zz /= zl;
+    let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+    let xl = Math.hypot(xx, xy, xz) || 1;
+    xx /= xl; xy /= xl; xz /= xl;
+    const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+      -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+      1
+    ]);
+  }
+  function mat4Translate(x, y, z) { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]); }
+  function mat4Scale(x, y, z) { return new Float32Array([x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1]); }
+  function mat4RotZ(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]); }
+  function mat4RotX(a) { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]); }
+  function mat4PlanarShadow(L, planeZ) {
+    const invLz = 1.0 / L[2];
+    const kx = -L[0] * invLz, ky = -L[1] * invLz;
+    return new Float32Array([1,0,0,0, 0,1,0,0, kx,ky,0,0, -kx*planeZ,-ky*planeZ,planeZ,1]);
+  }
+
+  function fillPaperBase(g, w, h, bg = "#f7efdd", gridStep = 32) {
+    g.fillStyle = bg;
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < Math.floor((w * h) / 220); i++) {
+      const x = (i * 73.13) % w;
+      const y = ((i * 197.7 + Math.sin(i) * 40) % h + h) % h;
+      g.fillStyle = i % 3 === 0 ? "rgba(88, 60, 28, 0.055)" : "rgba(255, 252, 245, 0.25)";
+      g.fillRect(x, y, 2, 2);
+    }
+    if (gridStep > 0) {
+      g.strokeStyle = "rgba(115, 84, 44, 0.11)";
+      g.lineWidth = 1;
+      for (let x = gridStep; x < w; x += gridStep) { g.beginPath(); g.moveTo(x, 12); g.lineTo(x, h - 12); g.stroke(); }
+      for (let y = gridStep; y < h; y += gridStep) { g.beginPath(); g.moveTo(12, y); g.lineTo(w - 12, y); g.stroke(); }
+    }
+  }
+
+  function makeWoodTexture() {
+    const c = document.createElement("canvas");
+    c.width = 1024; c.height = 1024;
+    const g = c.getContext("2d");
+    for (let y = 0; y < 1024; y += 2) {
+      const wave = Math.sin(y * 0.032) * 14 + Math.sin(y * 0.11) * 5;
+      const shade = 0.5 + 0.5 * Math.sin((y + wave) * 0.095);
+      g.fillStyle = `rgb(${Math.round(74 + shade * 42)},${Math.round(46 + shade * 28)},${Math.round(24 + shade * 15)})`;
+      g.fillRect(0, y, 1024, 2);
+    }
+    for (let i = 0; i < 2400; i++) {
+      g.fillStyle = i % 2 ? "rgba(32,18,8,0.16)" : "rgba(165,118,68,0.09)";
+      g.fillRect((i * 173.3) % 1024, (i * 89.7) % 1024, 28 + (i % 45), 1.5);
+    }
+    return c;
+  }
+
+  function makeTagCardCanvas(cardSpec, accent, isHighlight) {
+    const c = document.createElement("canvas");
+    c.width = 768; c.height = 460;
+    const g = c.getContext("2d");
+    fillPaperBase(g, 768, 460, isHighlight ? "#fff8ea" : "#f3ead6", 0);
+
+    g.strokeStyle = accent;
+    g.lineWidth = 8;
+    g.strokeRect(24, 24, 720, 412);
+    g.lineWidth = 2;
+    g.strokeRect(38, 38, 692, 384);
+
+    g.fillStyle = "#c8a05c";
+    g.beginPath(); g.arc(86, 230, 30, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#3a2513";
+    g.beginPath(); g.arc(86, 230, 14, 0, Math.PI * 2); g.fill();
+
+    g.fillStyle = accent;
+    g.fillRect(140, 56, 556, 56);
+    g.fillStyle = "#fff9ed";
+    g.font = "700 27px 'Hiragino Sans', sans-serif";
+    g.textAlign = "center";
+    g.fillText(cardSpec.header, 418, 94, 530);
+
+    g.fillStyle = isHighlight ? accent : "#1f1812";
+    g.font = "800 124px 'Hiragino Mincho ProN', Georgia, serif";
+    g.fillText(cardSpec.main, 422, 266, 530);
+
+    g.fillStyle = "#5b4a39";
+    g.font = "700 28px 'Hiragino Sans', sans-serif";
+    g.fillText(cardSpec.sub, 422, 372, 540);
+    return c;
+  }
+
+  function makeDiffNoteCanvas(noteSpec, themeColor, hiColor) {
+    const c = document.createElement("canvas");
+    c.width = 640; c.height = 220;
+    const g = c.getContext("2d");
+    fillPaperBase(g, 640, 220, "#fbf1d4", 24);
+    g.fillStyle = themeColor;
+    g.fillRect(0, 0, 18, 220);
+    g.fillStyle = "#221911";
+    g.font = "800 38px 'Hiragino Mincho ProN', serif";
+    g.fillText(noteSpec.line1, 40, 94, 575);
+    g.fillStyle = hiColor;
+    g.font = "700 29px 'Hiragino Sans', sans-serif";
+    g.fillText(noteSpec.line2, 40, 162, 575);
+    return c;
+  }
+
+  function makeCoinCanvas(coinSpec) {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 256;
+    const g = c.getContext("2d");
+    const rad = g.createRadialGradient(95, 90, 12, 128, 128, 126);
+    rad.addColorStop(0, coinSpec.colorCenter);
+    rad.addColorStop(0.55, coinSpec.colorMid);
+    rad.addColorStop(1, coinSpec.colorEdge);
+    g.fillStyle = rad;
+    g.fillRect(0, 0, 256, 256);
+
+    g.strokeStyle = coinSpec.colorEdge;
+    g.lineWidth = 8;
+    g.beginPath(); g.arc(128, 128, 114, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = "#fff3d6";
+    g.lineWidth = 3;
+    g.beginPath(); g.arc(128, 128, 101, 0, Math.PI * 2); g.stroke();
+
+    g.fillStyle = "#23170c";
+    g.font = "800 64px 'Hiragino Mincho ProN', Georgia, serif";
+    g.textAlign = "center";
+    g.fillText(coinSpec.top, 128, 140, 175);
+    g.font = "700 26px 'Hiragino Sans', sans-serif";
+    g.fillText(coinSpec.bottom, 128, 194, 160);
+    return c;
+  }
+
+  function makeBookCoverCanvas(bookSpec, themeColor) {
+    const c = document.createElement("canvas");
+    c.width = 768; c.height = 1024;
+    const g = c.getContext("2d");
+    g.fillStyle = themeColor;
+    g.fillRect(0, 0, 768, 1024);
+    for (let i = 0; i < 5500; i++) {
+      g.fillStyle = i % 2 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.07)";
+      g.fillRect((i * 53) % 768, (i * 97) % 1024, 3, 2);
+    }
+    g.strokeStyle = "#d9b36c";
+    g.lineWidth = 6;
+    g.strokeRect(52, 52, 664, 920);
+    g.lineWidth = 2;
+    g.strokeRect(68, 68, 632, 888);
+
+    g.fillStyle = "#ebd096";
+    g.textAlign = "center";
+    g.font = "700 26px 'Hiragino Mincho ProN', serif";
+    g.fillText(bookSpec.series, 384, 210, 580);
+    g.font = "800 58px 'Hiragino Mincho ProN', serif";
+    g.fillText(bookSpec.title1, 384, 390, 590);
+    g.fillText(bookSpec.title2, 384, 472, 590);
+    g.fillStyle = "#c9a35e";
+    g.fillRect(234, 540, 300, 3);
+    g.font = "700 25px 'Hiragino Sans', sans-serif";
+    g.fillText(bookSpec.edition, 384, 830, 580);
+    return c;
+  }
+
+  function makeBookLeftPageCanvas(bookSpec, themeColor, hiColor) {
+    const c = document.createElement("canvas");
+    c.width = 768; c.height = 1024;
+    const g = c.getContext("2d");
+    fillPaperBase(g, 768, 1024, "#f6eedc", 0);
+    const sh = g.createLinearGradient(680, 0, 768, 0);
+    sh.addColorStop(0, "rgba(40,26,12,0)");
+    sh.addColorStop(1, "rgba(40,26,12,0.24)");
+    g.fillStyle = sh;
+    g.fillRect(680, 0, 88, 1024);
+
+    g.fillStyle = "#6e5d4b";
+    g.font = "600 22px 'Hiragino Mincho ProN', serif";
+    g.fillText(bookSpec.chapterLeft, 72, 86, 610);
+    g.strokeStyle = "rgba(60,42,24,0.25)";
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(72, 104); g.lineTo(696, 104); g.stroke();
+
+    g.fillStyle = "#efe4cc";
+    g.fillRect(72, 155, 616, 315);
+    g.strokeStyle = "#4d3c2c";
+    g.strokeRect(72, 155, 616, 315);
+    g.fillStyle = "#221911";
+    g.font = "800 28px 'Hiragino Sans', sans-serif";
+    g.fillText(bookSpec.figTitle, 98, 210, 566);
+
+    g.fillStyle = themeColor;
+    g.font = "800 52px 'Hiragino Mincho ProN', Georgia, serif";
+    g.fillText(bookSpec.figLine1, 106, 316, 550);
+    g.fillStyle = hiColor;
+    g.fillText(bookSpec.figLine2, 106, 408, 550);
+
+    g.fillStyle = "#3a2d20";
+    g.font = "600 24px 'Hiragino Mincho ProN', serif";
+    bookSpec.leftBody.forEach((ln, i) => g.fillText(ln, 76, 545 + i * 45, 612));
+    g.fillStyle = "#7a6855";
+    g.fillText("104", 76, 964);
+    return c;
+  }
+
+  const rightPageCanvas = document.createElement("canvas");
+  rightPageCanvas.width = 768; rightPageCanvas.height = 1024;
+  function updateBookRightPageCanvas(spec, markProgress) {
+    const b = spec.book;
+    const g = rightPageCanvas.getContext("2d");
+    fillPaperBase(g, 768, 1024, "#faf3e3", 0);
+    const sh = g.createLinearGradient(0, 0, 84, 0);
+    sh.addColorStop(0, "rgba(40,26,12,0.24)");
+    sh.addColorStop(1, "rgba(40,26,12,0)");
+    g.fillStyle = sh;
+    g.fillRect(0, 0, 84, 1024);
+
+    g.fillStyle = "#6e5d4b";
+    g.font = "600 22px 'Hiragino Mincho ProN', serif";
+    g.fillText(b.chapterRight, 76, 86, 615);
+    g.strokeStyle = "rgba(60,42,24,0.25)";
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(76, 104); g.lineTo(700, 104); g.stroke();
+
+    g.fillStyle = "#221911";
+    g.font = "800 35px 'Hiragino Mincho ProN', serif";
+    g.fillText(b.rightHeading, 76, 172, 616);
+
+    const hl1 = smooth(0.08, 0.38, markProgress);
+    const hl2 = smooth(0.42, 0.75, markProgress);
+    if (hl1 > 0) {
+      g.fillStyle = "rgba(245, 206, 78, 0.55)";
+      g.fillRect(94, 298, 572 * hl1, 86);
+    }
+    if (hl2 > 0) {
+      g.fillStyle = "rgba(242, 138, 108, 0.36)";
+      g.fillRect(94, 428, 572 * hl2, 92);
+    }
+
+    g.strokeStyle = "rgba(45,32,18,0.28)";
+    g.lineWidth = 2;
+    g.strokeRect(76, 268, 616, 286);
+
+    g.fillStyle = "#2b3248";
+    g.font = "800 44px 'Hiragino Mincho ProN', Georgia, serif";
+    g.fillText(b.cmp1Left, 102, 358, 225);
+    g.font = "700 27px 'Hiragino Sans', sans-serif";
+    g.fillText(b.cmp1Right, 336, 354, 340);
+
+    g.fillStyle = spec.highlightColor;
+    g.font = "800 46px 'Hiragino Mincho ProN', Georgia, serif";
+    g.fillText(b.cmp2Left, 102, 490, 225);
+    g.font = "800 28px 'Hiragino Sans', sans-serif";
+    g.fillText(b.cmp2Right, 336, 486, 340);
+
+    const circleP = smooth(0.55, 0.92, markProgress);
+    if (circleP > 0) {
+      g.strokeStyle = "#c9311e";
+      g.lineWidth = 6;
+      g.beginPath();
+      g.ellipse(b.circleX || 195, 474, 92, 44, 0, -Math.PI * 0.6, -Math.PI * 0.6 + Math.PI * 2.15 * circleP);
+      g.stroke();
+    }
+
+    g.fillStyle = "#2b2016";
+    g.font = "600 24.5px 'Hiragino Mincho ProN', serif";
+    b.rightBody.forEach((ln, i) => g.fillText(ln, 78, 622 + i * 45, 612));
+    g.fillStyle = "#7a6855";
+    g.fillText("105", 650, 964);
+  }
+
+  function makeStudySheetCanvas(spec) {
+    const st = spec.study;
+    const c = document.createElement("canvas");
+    c.width = 768; c.height = 1024;
+    const g = c.getContext("2d");
+    fillPaperBase(g, 768, 1024, "#fbf6ea", 28);
+
+    g.strokeStyle = spec.themeColor;
+    g.lineWidth = 5;
+    g.strokeRect(32, 32, 704, 960);
+
+    g.fillStyle = spec.themeColor;
+    g.fillRect(56, 58, 290, 44);
+    g.fillStyle = "#f9f1df";
+    g.font = "700 22px 'Hiragino Sans', sans-serif";
+    g.fillText(st.badge, 74, 88, 260);
+
+    g.fillStyle = "#221911";
+    g.font = "800 30px Georgia, 'Hiragino Sans', sans-serif";
+    g.fillText(st.author, 58, 154, 650);
+    g.fillStyle = "#5b4a39";
+    g.font = "600 21px Georgia, serif";
+    g.fillText(st.journal, 58, 192, 650);
+
+    g.fillStyle = "#221911";
+    g.font = "800 32px 'Hiragino Mincho ProN', serif";
+    g.fillText(st.title, 58, 264, 650);
+
+    g.strokeStyle = "#2c2015";
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(96, 340);
+    g.lineTo(96, 780);
+    g.lineTo(684, 780);
+    g.stroke();
+
+    g.fillStyle = "#5b4a39";
+    g.font = "700 22px 'Hiragino Sans', sans-serif";
+    g.fillText(st.yLabel, 112, 366, 550);
+
+    g.textAlign = "center";
+    g.fillStyle = "#3c3228";
+    g.font = "800 25px 'Hiragino Sans', sans-serif";
+    g.fillText(st.x1Main, 252, 832, 265);
+    g.font = "700 21px 'Hiragino Sans', sans-serif";
+    g.fillText(st.x1Sub1, 252, 868, 265);
+    g.fillText(st.x1Sub2, 252, 900, 265);
+
+    g.fillStyle = spec.highlightColor;
+    g.font = "800 26px 'Hiragino Sans', sans-serif";
+    g.fillText(st.x2Main, 534, 832, 275);
+    g.font = "800 21.5px 'Hiragino Sans', sans-serif";
+    g.fillText(st.x2Sub1, 534, 868, 275);
+    g.fillText(st.x2Sub2, 534, 900, 275);
+    return c;
+  }
+
+  function makeSolidColorTexture(hex) {
+    const c = document.createElement("canvas");
+    c.width = 16; c.height = 16;
+    const g = c.getContext("2d");
+    g.fillStyle = hex;
+    g.fillRect(0, 0, 16, 16);
+    return c;
+  }
+  function makePaperEdgeTexture() {
+    const c = document.createElement("canvas");
+    c.width = 64; c.height = 128;
+    const g = c.getContext("2d");
+    for (let y = 0; y < 128; y++) {
+      g.fillStyle = y % 3 === 0 ? "#dfd3bc" : "#f4ebd8";
+      g.fillRect(0, y, 64, 1);
+    }
+    return c;
+  }
+
+  // WebGL 初期化
+  const outCanvas = document.getElementById("out-canvas");
+  const outCtx = outCanvas.getContext("2d");
+  const glCanvas = document.createElement("canvas");
+  glCanvas.width = 1080; glCanvas.height = 1920;
+  const gl = glCanvas.getContext("webgl", { antialias: true, alpha: false, preserveDrawingBuffer: true });
+  const accumCanvas = document.createElement("canvas");
+  accumCanvas.width = 1080; accumCanvas.height = 1920;
+  const accumCtx = accumCanvas.getContext("2d");
+
+  const VS_SRC = `
+    attribute vec3 aPos;
+    attribute vec3 aNorm;
+    attribute vec2 aUv;
+    uniform mat4 uVP;
+    uniform mat4 uModel;
+    varying vec3 vWorldPos;
+    varying vec3 vNormal;
+    varying vec2 vUv;
+    void main() {
+      vec4 wp = uModel * vec4(aPos, 1.0);
+      vWorldPos = wp.xyz;
+      vNormal = normalize(mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz) * aNorm);
+      vUv = aUv;
+      gl_Position = uVP * wp;
+    }
+  `;
+  const FS_SRC = `
+    precision highp float;
+    varying vec3 vWorldPos;
+    varying vec3 vNormal;
+    varying vec2 vUv;
+    uniform sampler2D uTex;
+    uniform vec3 uLightDir;
+    uniform float uIsShadow;
+    uniform float uShadowAlpha;
+    uniform float uIsDesk;
+    uniform float uSpec;
+    uniform vec3 uTint;
+    void main() {
+      if (uIsShadow > 0.5) {
+        gl_FragColor = vec4(0.06, 0.03, 0.01, uShadowAlpha);
+        return;
+      }
+      vec4 tex = texture2D(uTex, vUv);
+      vec3 base = tex.rgb * uTint;
+      vec3 N = normalize(vNormal);
+      vec3 L = normalize(uLightDir);
+      float ndl = max(dot(N, L), 0.0);
+
+      float rx = vWorldPos.x * 0.80 + vWorldPos.y * 0.60;
+      float ry = -vWorldPos.x * 0.60 + vWorldPos.y * 0.80;
+      float barX = smoothstep(0.04, 0.16, abs(rx - 0.55));
+      float barY = smoothstep(0.04, 0.16, abs(ry + 0.35));
+      float windowLight = 0.62 + 0.38 * barX * barY;
+
+      vec3 ambient = vec3(0.46, 0.42, 0.38);
+      vec3 sunColor = vec3(1.06, 0.96, 0.82);
+      vec3 lit = base * (ambient + sunColor * ndl * 0.72 * windowLight);
+
+      if (uSpec > 0.01) {
+        vec3 V = normalize(vec3(0.0, -1.2, 2.5));
+        vec3 H = normalize(L + V);
+        float sp = pow(max(dot(N, H), 0.0), 28.0) * uSpec * windowLight;
+        lit += vec3(1.0, 0.93, 0.76) * sp;
+      }
+      if (uIsDesk > 0.5) {
+        float dist = length(vWorldPos.xy * vec2(0.28, 0.22));
+        lit *= clamp(1.08 - dist * 0.28, 0.48, 1.05);
+      }
+      gl_FragColor = vec4(clamp(lit, 0.0, 1.0), tex.a);
+    }
+  `;
+
+  function createProgram(vs, fs) {
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return s;
+    };
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    return p;
+  }
+
+  const prog = createProgram(VS_SRC, FS_SRC);
+  gl.useProgram(prog);
+  const loc = {
+    aPos: gl.getAttribLocation(prog, "aPos"),
+    aNorm: gl.getAttribLocation(prog, "aNorm"),
+    aUv: gl.getAttribLocation(prog, "aUv"),
+    uVP: gl.getUniformLocation(prog, "uVP"),
+    uModel: gl.getUniformLocation(prog, "uModel"),
+    uTex: gl.getUniformLocation(prog, "uTex"),
+    uLightDir: gl.getUniformLocation(prog, "uLightDir"),
+    uIsShadow: gl.getUniformLocation(prog, "uIsShadow"),
+    uShadowAlpha: gl.getUniformLocation(prog, "uShadowAlpha"),
+    uIsDesk: gl.getUniformLocation(prog, "uIsDesk"),
+    uSpec: gl.getUniformLocation(prog, "uSpec"),
+    uTint: gl.getUniformLocation(prog, "uTint"),
+  };
+
+  function makeTexture(canvas, repeat = false) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    if (repeat) {
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    } else {
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    return t;
+  }
+
+  function buildMesh(verts, dynamic = false) {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    const arr = verts instanceof Float32Array ? verts : new Float32Array(verts);
+    gl.bufferData(gl.ARRAY_BUFFER, arr, dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+    return { buf, count: arr.length / 8 };
+  }
+  function createPlaneMesh(w, h, uvScale = 1) {
+    const hw = w / 2, hh = h / 2;
+    return buildMesh([
+      -hw,-hh,0, 0,0,1, 0,uvScale,  hw,-hh,0, 0,0,1, uvScale,uvScale,  hw,hh,0, 0,0,1, uvScale,0,
+      -hw,-hh,0, 0,0,1, 0,uvScale,  hw,hh,0, 0,0,1, uvScale,0,        -hw,hh,0, 0,0,1, 0,0,
+    ]);
+  }
+  function createBoxMesh(w, h, d) {
+    const hw = w / 2, hh = h / 2;
+    const V = [];
+    const quad = (p0, p1, p2, p3, n) => {
+      V.push(...p0, ...n, 0,1, ...p1, ...n, 1,1, ...p2, ...n, 1,0);
+      V.push(...p0, ...n, 0,1, ...p2, ...n, 1,0, ...p3, ...n, 0,0);
+    };
+    quad([-hw,-hh,d], [hw,-hh,d], [hw,hh,d], [-hw,hh,d], [0,0,1]);
+    quad([-hw,-hh,0], [hw,-hh,0], [hw,-hh,d], [-hw,-hh,d], [0,-1,0]);
+    quad([hw,hh,0], [-hw,hh,0], [-hw,hh,d], [hw,hh,d], [0,1,0]);
+    quad([hw,-hh,0], [hw,hh,0], [hw,hh,d], [hw,-hh,d], [1,0,0]);
+    quad([-hw,hh,0], [-hw,-hh,0], [-hw,-hh,d], [-hw,hh,d], [-1,0,0]);
+    return buildMesh(V);
+  }
+  function createCylinderMesh(radius, depth, segs = 32) {
+    const V = [];
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      V.push(
+        0,0,depth, 0,0,1, 0.5,0.5,
+        c0*radius,s0*radius,depth, 0,0,1, 0.5+c0*0.5,0.5-s0*0.5,
+        c1*radius,s1*radius,depth, 0,0,1, 0.5+c1*0.5,0.5-s1*0.5
+      );
+      const nx = Math.cos((a0 + a1) * 0.5), ny = Math.sin((a0 + a1) * 0.5);
+      V.push(
+        c0*radius,s0*radius,0, nx,ny,0, 0,1,  c1*radius,s1*radius,0, nx,ny,0, 1,1,  c1*radius,s1*radius,depth, nx,ny,0, 1,0,
+        c0*radius,s0*radius,0, nx,ny,0, 0,1,  c1*radius,s1*radius,depth, nx,ny,0, 1,0,  c0*radius,s0*radius,depth, nx,ny,0, 0,0
+      );
+    }
+    return buildMesh(V);
+  }
+  function createConeFrustum(r0, z0, r1, z1, segs) {
+    const V = [];
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      const nx = Math.cos((a0 + a1) * 0.5), ny = Math.sin((a0 + a1) * 0.5);
+      V.push(
+        c0*r0,s0*r0,z0, nx,ny,0.25, 0,1,  c1*r0,s1*r0,z0, nx,ny,0.25, 1,1,  c1*r1,s1*r1,z1, nx,ny,0.25, 1,0,
+        c0*r0,s0*r0,z0, nx,ny,0.25, 0,1,  c1*r1,s1*r1,z1, nx,ny,0.25, 1,0,  c0*r1,s0*r1,z1, nx,ny,0.25, 0,0
+      );
+    }
+    return buildMesh(V);
+  }
+
+  const PAGE_SEGS_U = 22;
+  const pageFloatArr = new Float32Array(PAGE_SEGS_U * 6 * 8);
+  const turningPageMesh = buildMesh(pageFloatArr, true);
+  function updateTurningPageVertices(pageW, pageH, spineZ, progress) {
+    const p = clamp(progress);
+    const baseAngle = p * Math.PI;
+    const flexAmp = Math.sin(p * Math.PI) * 0.52;
+    const hh = pageH / 2;
+    let ptr = 0;
+    const pt = (u) => {
+      const th = baseAngle - flexAmp * Math.sin(u * Math.PI * 0.85);
+      const r = u * pageW;
+      return [r * Math.cos(th), spineZ + Math.max(0.004, r * Math.sin(th))];
+    };
+    for (let i = 0; i < PAGE_SEGS_U; i++) {
+      const u0 = i / PAGE_SEGS_U, u1 = (i + 1) / PAGE_SEGS_U;
+      const [x0, z0] = pt(u0), [x1, z1] = pt(u1);
+      const dx = x1 - x0, dz = z1 - z0, dl = Math.hypot(dx, dz) || 1;
+      let nx = -dz / dl, nz = dx / dl;
+      if (nz < 0) { nx = -nx; nz = -nz; }
+      const uv0 = p < 0.5 ? u0 : 1 - u0, uv1 = p < 0.5 ? u1 : 1 - u1;
+      for (const v of [
+        [x0,-hh,z0,uv0,1],[x1,-hh,z1,uv1,1],[x1,hh,z1,uv1,0],
+        [x0,-hh,z0,uv0,1],[x1,hh,z1,uv1,0],[x0,hh,z0,uv0,0]
+      ]) {
+        pageFloatArr[ptr++] = v[0]; pageFloatArr[ptr++] = v[1]; pageFloatArr[ptr++] = v[2];
+        pageFloatArr[ptr++] = nx;   pageFloatArr[ptr++] = 0;    pageFloatArr[ptr++] = nz;
+        pageFloatArr[ptr++] = v[3]; pageFloatArr[ptr++] = v[4];
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, turningPageMesh.buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pageFloatArr);
+  }
+
+  const mesh = {
+    desk: createPlaneMesh(16, 16, 4),
+    tagCard: createBoxMesh(1.42, 0.85, 0.028),
+    diffNote: createBoxMesh(1.18, 0.41, 0.016),
+    coin: createCylinderMesh(0.23, 0.036, 32),
+    bookBlock: createBoxMesh(1.48, 1.98, 0.14),
+    bookPageTop: createPlaneMesh(1.44, 1.94, 1),
+    studyCard: createBoxMesh(1.62, 2.16, 0.022),
+    barUnit: createBoxMesh(0.32, 0.24, 1.0),
+    pencilTip: createConeFrustum(0.003, 0.0, 0.019, 0.075, 12),
+    pencilWood: createConeFrustum(0.019, 0.075, 0.048, 0.22, 12),
+    pencilBody: createConeFrustum(0.048, 0.22, 0.048, 1.45, 6),
+    pencilBand: createConeFrustum(0.050, 1.45, 0.050, 1.55, 16),
+    pencilEraser: createConeFrustum(0.047, 1.55, 0.047, 1.66, 16),
+  };
+
+  let CURRENT_SPEC = null;
+  let tex = null;
+  let lastMarkBucket = -1;
+
+  window.initEpisode = function(spec) {
+    CURRENT_SPEC = spec;
+    lastMarkBucket = -1;
+    updateBookRightPageCanvas(spec, 0);
+    tex = {
+      wood: makeTexture(makeWoodTexture(), true),
+      tagLeft: makeTexture(makeTagCardCanvas(spec.tagLeft, "#2b3248", false)),
+      tagRight: makeTexture(makeTagCardCanvas(spec.tagRight, spec.highlightColor, true)),
+      diffNote: makeTexture(makeDiffNoteCanvas(spec.diffNote, spec.themeColor, spec.highlightColor)),
+      coin: makeTexture(makeCoinCanvas(spec.coin)),
+      bookCover: makeTexture(makeBookCoverCanvas(spec.book, spec.themeColor)),
+      bookLeft: makeTexture(makeBookLeftPageCanvas(spec.book, spec.themeColor, spec.highlightColor)),
+      bookRight: makeTexture(rightPageCanvas),
+      studySheet: makeTexture(makeStudySheetCanvas(spec)),
+      paperEdge: makeTexture(makePaperEdgeTexture()),
+      leadBlack: makeTexture(makeSolidColorTexture("#232120")),
+      woodCone: makeTexture(makeSolidColorTexture("#e2be8c")),
+      pencilYellow: makeTexture(makeSolidColorTexture("#d69a2a")),
+      brassBand: makeTexture(makeSolidColorTexture("#c7a25c")),
+      eraserRed: makeTexture(makeSolidColorTexture("#b84b3e")),
+      barLow: makeTexture(makeSolidColorTexture("#6a5b4c")),
+      barHigh: makeTexture(makeSolidColorTexture(spec.highlightColor)),
+    };
+  };
+
+  function drawMesh(m, modelMat, texture, opts = {}) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.buf);
+    const stride = 8 * 4;
+    gl.enableVertexAttribArray(loc.aPos);
+    gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(loc.aNorm);
+    gl.vertexAttribPointer(loc.aNorm, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(loc.aUv);
+    gl.vertexAttribPointer(loc.aUv, 2, gl.FLOAT, false, stride, 24);
+    gl.uniformMatrix4fv(loc.uModel, false, modelMat);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.uniform1i(loc.uTex, 0);
+    gl.uniform1f(loc.uIsShadow, opts.isShadow ? 1.0 : 0.0);
+    gl.uniform1f(loc.uShadowAlpha, opts.shadowAlpha ?? 0.30);
+    gl.uniform1f(loc.uIsDesk, opts.isDesk ? 1.0 : 0.0);
+    gl.uniform1f(loc.uSpec, opts.spec ?? 0.08);
+    const tint = opts.tint || [1, 1, 1];
+    gl.uniform3f(loc.uTint, tint[0], tint[1], tint[2]);
+    gl.drawArrays(gl.TRIANGLES, 0, m.count);
+  }
+
+  const LIGHT_DIR = [-0.52, -0.44, 1.18];
+
+  function evaluateStageState(t, tl) {
+    const s = tl.scenes;
+    const s0 = s[0], s1 = s[1], s2 = s[2], s3 = s[3], s4 = s[4], s5 = s[5];
+    const camKeyframes = [
+      { t0: s0.start, t1: s0.end,
+        eyeA: [0.0, -2.15, 5.75], tarA: [0.0, 1.32, 0.05], fovA: 42,
+        eyeB: [0.72, -1.35, 4.15], tarB: [0.76, 1.38, 0.05], fovB: 39 },
+      { t0: s1.start, t1: s1.end,
+        eyeA: [0.72, -1.35, 4.15], tarA: [0.76, 1.38, 0.05], fovA: 39,
+        eyeB: [0.0, -1.95, 5.15], tarB: [0.0, 0.98, 0.04], fovB: 42 },
+      { t0: s2.start, t1: s2.end,
+        eyeA: [0.0, -1.95, 5.15], tarA: [0.0, 0.98, 0.04], fovA: 42,
+        eyeB: [-0.55, -3.15, 5.35], tarB: [-0.55, -0.42, 0.14], fovB: 43 },
+      { t0: s3.start, t1: s3.end,
+        eyeA: [-0.55, -3.15, 5.35], tarA: [-0.55, -0.42, 0.14], fovA: 43,
+        eyeB: [0.20, -2.55, 3.82], tarB: [0.19, -0.42, 0.15], fovB: 39 },
+      { t0: s4.start, t1: s4.end,
+        eyeA: [0.20, -2.55, 3.82], tarA: [0.19, -0.42, 0.15], fovA: 39,
+        eyeB: [2.06, -2.75, 4.15], tarB: [2.05, -0.42, 0.12], fovB: 41 },
+      { t0: s5.start, t1: tl.duration + 1.0,
+        eyeA: [2.06, -2.75, 4.15], tarA: [2.05, -0.42, 0.12], fovA: 41,
+        eyeB: [0.42, -3.95, 7.15], tarB: [0.42, 0.30, 0.08], fovB: 44 },
+    ];
+    let kf = camKeyframes[camKeyframes.length - 1];
+    for (const k of camKeyframes) { if (t >= k.t0 && t < k.t1) { kf = k; break; } }
+    const localDur = Math.max(0.1, kf.t1 - kf.t0);
+    const transP = easeInOutCubic(clamp((t - kf.t0) / Math.min(0.85, localDur * 0.45)));
+    const driftP = clamp((t - kf.t0) / localDur);
+    const mixP = clamp(transP * 0.82 + driftP * 0.18);
+
+    const eye = lerp3(kf.eyeA, kf.eyeB, mixP);
+    const target = lerp3(kf.tarA, kf.tarB, mixP);
+    const fov = lerp(kf.fovA, kf.fovB, mixP);
+
+    const coin1Drop = easeOutBack(smooth(s1.start + 0.35, s1.start + 0.85, t));
+    const coin2Drop = easeOutBack(smooth(s1.start + 0.72, s1.start + 1.22, t));
+    const noteSlide = easeOutQuart(smooth(s1.start + 0.95, s1.start + 1.55, t));
+    const bookAppear = easeOutQuart(smooth(s2.start - 0.1, s2.start + 0.55, t));
+    const pageTurn = easeInOutCubic(smooth(s2.start + 0.55, s2.start + 1.75, t));
+    const markProgress = smooth(s3.start + 0.35, s3.end - 0.45, t);
+
+    let pencilAlpha = smooth(s3.start + 0.1, s3.start + 0.45, t) * (1 - smooth(s5.start, s5.start + 0.5, t));
+    let pencilTarget = [-0.15, -0.10, 0.16];
+    if (t < s4.start) {
+      const p3 = smooth(s3.start + 0.35, s3.start + 1.85, t);
+      pencilTarget = [
+        lerp(-0.16, -0.13, p3) + Math.cos(t * 6.5) * 0.025 * smooth(0.5, 1.0, p3),
+        lerp(-0.08, -0.36, p3) + Math.sin(t * 6.5) * 0.025 * smooth(0.5, 1.0, p3),
+        0.152
+      ];
+    } else {
+      const toS4 = easeInOutCubic(smooth(s4.start, s4.start + 0.80, t));
+      const barTopZ = 0.03 + 0.62 * easeOutBack(smooth(s4.start + 0.85, s4.start + 1.75, t));
+      pencilTarget = lerp3([-0.13, -0.36, 0.152], [2.34, -0.68, barTopZ + 0.04], toS4);
+    }
+
+    const bar1Grow = easeOutQuart(smooth(s4.start + 0.55, s4.start + 1.25, t));
+    const bar2Grow = easeOutBack(smooth(s4.start + 0.95, s4.start + 1.80, t));
+
+    return {
+      eye, target, fov,
+      coin1Drop, coin2Drop, noteSlide,
+      bookAppear, pageTurn, markProgress,
+      pencilAlpha, pencilTarget, bar1Grow, bar2Grow
+    };
+  }
+
+  function renderWebGLSubframe(t, tl) {
+    const st = evaluateStageState(t, tl);
+    const bucket = Math.round(st.markProgress * 120);
+    if (bucket !== lastMarkBucket) {
+      lastMarkBucket = bucket;
+      updateBookRightPageCanvas(CURRENT_SPEC, st.markProgress);
+      gl.bindTexture(gl.TEXTURE_2D, tex.bookRight);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, rightPageCanvas);
+    }
+
+    gl.viewport(0, 0, 1080, 1920);
+    gl.clearColor(0.10, 0.07, 0.05, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+
+    const proj = mat4Perspective((st.fov * Math.PI) / 180, 1080 / 1920, 0.15, 25.0);
+    const view = mat4LookAt(st.eye, st.target, [0, 1, 0]);
+    const vp = mat4Mul(proj, view);
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(loc.uVP, false, vp);
+    gl.uniform3f(loc.uLightDir, LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2]);
+
+    gl.disable(gl.BLEND);
+    drawMesh(mesh.desk, mat4Identity(), tex.wood, { isDesk: true, spec: 0.06 });
+
+    const items = [];
+    items.push({ m: mesh.tagCard, mat: mat4Mul(mat4Translate(-0.82, 1.52, 0.0), mat4RotZ(0.045)), tex: tex.tagLeft, spec: 0.05 });
+    items.push({ m: mesh.tagCard, mat: mat4Mul(mat4Translate(0.82, 1.48, 0.0), mat4RotZ(-0.055)), tex: tex.tagRight, spec: 0.07 });
+
+    if (st.coin1Drop > 0.01) {
+      items.push({ m: mesh.coin, mat: mat4Mul(mat4Translate(-0.24, 0.88, (1 - clamp(st.coin1Drop)) * 1.2), mat4RotZ(-0.2)), tex: tex.coin, spec: 0.45 });
+    }
+    if (st.coin2Drop > 0.01) {
+      items.push({ m: mesh.coin, mat: mat4Mul(mat4Translate(0.26, 0.85, (1 - clamp(st.coin2Drop)) * 1.2), mat4RotZ(0.15)), tex: tex.coin, spec: 0.45 });
+    }
+    if (st.noteSlide > 0.01) {
+      items.push({ m: mesh.diffNote, mat: mat4Mul(mat4Translate(0.02, lerp(0.15, 0.42, st.noteSlide), 0.0), mat4RotZ(-0.025)), tex: tex.diffNote, spec: 0.04 });
+    }
+
+    const spineX = -0.55, bookY = -0.42;
+    if (st.bookAppear > 0.01) {
+      const dropY = lerp(-2.2, bookY, st.bookAppear);
+      items.push({ m: mesh.bookBlock, mat: mat4Translate(spineX + 0.74, dropY, 0.0), tex: tex.paperEdge, spec: 0.04, tint: [0.95, 0.92, 0.85] });
+      items.push({ m: mesh.bookPageTop, mat: mat4Translate(spineX + 0.74, dropY, 0.142), tex: tex.bookRight, spec: 0.03, noShadow: true });
+      if (st.pageTurn > 0.15) {
+        const ls = smooth(0.15, 0.65, st.pageTurn);
+        items.push({ m: mesh.bookBlock, mat: mat4Mul(mat4Translate(spineX - 0.74 * ls, dropY, 0.0), mat4Scale(ls, 1, 0.85)), tex: tex.bookCover, spec: 0.12 });
+      }
+      updateTurningPageVertices(1.46, 1.96, 0.143, st.pageTurn);
+      items.push({ m: turningPageMesh, mat: mat4Translate(spineX, dropY, 0.0), tex: st.pageTurn < 0.5 ? tex.bookCover : tex.bookLeft, spec: 0.08 });
+    }
+
+    const studyX = 2.05, studyY = -0.42;
+    items.push({ m: mesh.studyCard, mat: mat4Mul(mat4Translate(studyX, studyY, 0.0), mat4RotZ(0.02)), tex: tex.studySheet, spec: 0.04 });
+    if (st.bar1Grow > 0.01) {
+      items.push({ m: mesh.barUnit, mat: mat4Mul(mat4Translate(studyX - 0.28, studyY - 0.28, 0.023), mat4Scale(1, 1, Math.max(0.02, 0.16 * st.bar1Grow))), tex: tex.barLow, spec: 0.12 });
+    }
+    if (st.bar2Grow > 0.01) {
+      items.push({ m: mesh.barUnit, mat: mat4Mul(mat4Translate(studyX + 0.26, studyY - 0.28, 0.023), mat4Scale(1, 1, Math.max(0.02, 0.64 * st.bar2Grow))), tex: tex.barHigh, spec: 0.18 });
+    }
+
+    const pencilParts = [];
+    if (st.pencilAlpha > 0.02) {
+      const pMat = mat4Mul(
+        mat4Translate(st.pencilTarget[0], st.pencilTarget[1], st.pencilTarget[2] + (1 - st.pencilAlpha) * 0.9),
+        mat4Mul(mat4RotZ(2.35), mat4RotX(0.88))
+      );
+      pencilParts.push(
+        { m: mesh.pencilTip, mat: pMat, tex: tex.leadBlack, spec: 0.25 },
+        { m: mesh.pencilWood, mat: pMat, tex: tex.woodCone, spec: 0.05 },
+        { m: mesh.pencilBody, mat: pMat, tex: tex.pencilYellow, spec: 0.18 },
+        { m: mesh.pencilBand, mat: pMat, tex: tex.brassBand, spec: 0.55 },
+        { m: mesh.pencilEraser, mat: pMat, tex: tex.eraserRed, spec: 0.08 }
+      );
+    }
+
+    const shadowMatDesk = mat4PlanarShadow(LIGHT_DIR, 0.003);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    for (const it of items) {
+      if (!it.noShadow) drawMesh(it.m, mat4Mul(shadowMatDesk, it.mat), it.tex, { isShadow: true, shadowAlpha: 0.28 });
+    }
+    const shadowMatPencil = mat4PlanarShadow(LIGHT_DIR, st.pencilTarget[2] > 0.10 ? 0.146 : 0.026);
+    for (const pt of pencilParts) {
+      drawMesh(pt.m, mat4Mul(shadowMatPencil, pt.mat), pt.tex, { isShadow: true, shadowAlpha: 0.24 });
+    }
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+
+    for (const it of items) drawMesh(it.m, it.mat, it.tex, { spec: it.spec, tint: it.tint });
+    for (const pt of pencilParts) drawMesh(pt.m, pt.mat, pt.tex, { spec: pt.spec });
+  }
+
+  function drawWashiStrip(g, text, enterP) {
+    if (!text || enterP <= 0.01) return;
+    g.save();
+    g.font = "800 43px 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', sans-serif";
+    const tw = g.measureText(text).width;
+    const boxW = Math.min(984, Math.max(520, tw + 110));
+    const boxH = 116;
+    g.globalAlpha = clamp(enterP * 1.25);
+    g.translate(540, 1475 + (1 - easeOutQuart(enterP)) * 28);
+    g.rotate(-0.017);
+
+    g.fillStyle = "rgba(18, 11, 5, 0.52)";
+    g.fillRect(-boxW / 2 + 6, -boxH / 2 + 12, boxW, boxH);
+
+    g.fillStyle = "#f7efde";
+    g.beginPath();
+    g.moveTo(-boxW / 2, -boxH / 2);
+    g.lineTo(boxW / 2, -boxH / 2);
+    for (let y = -boxH / 2; y <= boxH / 2; y += 12) g.lineTo(boxW / 2 + Math.sin(y * 0.7) * 3.5, y);
+    g.lineTo(-boxW / 2, boxH / 2);
+    for (let y = boxH / 2; y >= -boxH / 2; y -= 12) g.lineTo(-boxW / 2 + Math.cos(y * 0.8) * 3.5, y);
+    g.closePath();
+    g.fill();
+
+    g.strokeStyle = "rgba(92, 65, 32, 0.22)";
+    g.lineWidth = 2;
+    g.strokeRect(-boxW / 2 + 10, -boxH / 2 + 10, boxW - 20, boxH - 20);
+
+    const barW = Math.min(tw, boxW - 76);
+    g.fillStyle = "#d9a94e";
+    g.fillRect(-barW / 2, 26, barW * easeOutQuart(enterP), 6);
+
+    const scale = tw > boxW - 72 ? (boxW - 72) / tw : 1;
+    g.scale(scale, scale);
+    g.fillStyle = "#201710";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, 0, -2);
+    g.restore();
+  }
+
+  function drawQTag(g, qtagText, accentColor) {
+    if (!qtagText) return;
+    g.save();
+    g.font = "700 30px 'Hiragino Sans', sans-serif";
+    const tw = g.measureText(qtagText.replace(/^Q\.\s*/, "")).width;
+    const w = tw + 118, h = 74;
+    g.translate(58, 96);
+    g.rotate(-0.014);
+    g.fillStyle = "rgba(15, 10, 5, 0.45)";
+    g.fillRect(4, 8, w, h);
+    g.fillStyle = "#f7efdf";
+    g.fillRect(0, 0, w, h);
+
+    g.fillStyle = "#6b4e23";
+    g.beginPath(); g.arc(42, h / 2, 27, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#caa464";
+    g.beginPath(); g.arc(42, h / 2, 24, 0, Math.PI * 2); g.fill();
+    g.fillStyle = accentColor || "#1d2545";
+    g.beginPath(); g.arc(42, h / 2, 20, 0, Math.PI * 2); g.fill();
+
+    g.fillStyle = "#f7edd9";
+    g.font = "800 24px Georgia, serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText("Q", 42, h / 2 + 1);
+
+    g.fillStyle = "#221911";
+    g.font = "700 30px 'Hiragino Sans', sans-serif";
+    g.textAlign = "left";
+    g.fillText(qtagText.replace(/^Q\.\s*/, ""), 82, h / 2 + 1);
+    g.restore();
+  }
+
+  function drawCreditBar(g, creditText) {
+    if (!creditText) return;
+    g.save();
+    g.font = "600 22px 'Hiragino Sans', sans-serif";
+    const tw = g.measureText(creditText).width;
+    const w = Math.min(1000, tw + 48), h = 46;
+    g.translate(540, 1785);
+    g.fillStyle = "rgba(20, 18, 28, 0.82)";
+    g.fillRect(-w / 2, -h / 2, w, h);
+    g.strokeStyle = "rgba(202, 164, 100, 0.5)";
+    g.lineWidth = 1.5;
+    g.strokeRect(-w / 2, -h / 2, w, h);
+    g.fillStyle = "#f4ead6";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(creditText, 0, 1, w - 32);
+    g.restore();
+  }
+
+  window.renderFrameAt = function(t, timeline) {
+    const dtCheck = 1 / 60;
+    const sNow = evaluateStageState(t, timeline);
+    const sPrev = evaluateStageState(Math.max(0, t - dtCheck), timeline);
+    const camMove = Math.hypot(sNow.eye[0]-sPrev.eye[0], sNow.eye[1]-sPrev.eye[1], sNow.eye[2]-sPrev.eye[2]);
+    const samples = camMove > 0.018 ? 10 : 2;
+    const shutter = 1 / 95;
+
+    accumCtx.clearRect(0, 0, 1080, 1920);
+    for (let i = 0; i < samples; i++) {
+      const offset = ((i / (samples - 1)) - 0.5) * shutter;
+      renderWebGLSubframe(clamp(t + offset, 0, timeline.duration), timeline);
+      accumCtx.globalAlpha = 1 / (i + 1);
+      accumCtx.drawImage(glCanvas, 0, 0);
+    }
+    accumCtx.globalAlpha = 1.0;
+
+    outCtx.fillStyle = "#17120d";
+    outCtx.fillRect(0, 0, 1080, 1920);
+    outCtx.drawImage(accumCanvas, 0, 0);
+
+    let activeScene = timeline.scenes[timeline.scenes.length - 1];
+    for (const sc of timeline.scenes) {
+      if (t >= sc.start && t < sc.end) { activeScene = sc; break; }
+    }
+    const visP = Math.min(
+      smooth(activeScene.start + 0.06, activeScene.start + 0.38, t),
+      1 - smooth(activeScene.end - 0.22, activeScene.end, t)
+    );
+
+    drawQTag(outCtx, activeScene.qtag, CURRENT_SPEC ? CURRENT_SPEC.themeColor : "#1d2545");
+    drawWashiStrip(outCtx, activeScene.telop, visP);
+    drawCreditBar(outCtx, activeScene.credit);
+
+    return outCanvas.toDataURL("image/jpeg", 0.94);
+  };
+  </script>
+</body>
+</html>

@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>なぜの標本室｜世の中の「なぜ？」を集めて解き明かす</title>
+  <meta name="description" content="お金・歴史・身近なモノ・人の体まで、世の中のあらゆる「なぜ？」を募集し、ジャンル別の専門チャンネルと3D紙面ジオラマ動画で解き明かす公式サイト。">
+  <meta name="theme-color" content="#f2e8d5">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="hb">
+    <a class="hb-mark" href="./">
+      <span class="hb-emblem" aria-hidden="true">問</span>
+      <span>
+        <b>なぜの標本室</b>
+        <small>世の中の「なぜ？」を集めて解き明かす</small>
+      </span>
+    </a>
+    <nav class="hb-nav" aria-label="サイトの案内">
+      <a href="./" aria-current="page">ホーム</a>
+      <a href="#channels">4つの専門棚</a>
+      <a href="#videos">動画一覧</a>
+      <a href="#ask">「なぜ？」を応募</a>
+      <a href="about.html">この場所について</a>
+      <a href="#work">お仕事のご依頼</a>
+    </nav>
+    <div class="hb-cta">
+      <a class="strip navy" href="#ask"><i class="tri"></i><span>テーマを投函する</span></a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 動く 3D WebGL 標本机ステージ -->
+    <section class="hero" aria-label="なぜの標本室 トップビジュアル">
+      <div class="hero-stage" id="hero-stage"></div>
+      <div class="hero-overlay">
+        <div class="hero-copy">
+          <span class="eyebrow">読者参加型・4ジャンル専門ショート動画</span>
+          <h1>ふと立ち止まった<span style="display:inline-block">「なぜ？」が、</span><br>次の1本になる。</h1>
+          <p>
+            お金・歴史・身近な道具・人の体と心。ジャンルを問わず寄せられた疑問を、
+            論文と公的資料をもとに「机の上の立体と紙面」で解き明かし、4つの専門チャンネルへ届けています。
+          </p>
+          <div class="hero-actions">
+            <a class="strip navy" href="#ask"><i class="tri"></i><span>あなたの「なぜ？」を送る（名前不要）</span></a>
+            <a class="strip" href="#pickup"><span>60fps試作動画を見る</span></a>
+          </div>
+        </div>
+        <div class="hero-note">
+          入口はひとつ、出口は4つの専門チャンネル。どの棚の話か分からなくてもそのまま投函できます。
+        </div>
+      </div>
+    </section>
+
+    <!-- 4つのジャンル棚 ＆ チャンネル分離バー -->
+    <div class="channels-bar" id="channels">
+      <section class="sec" style="padding-top:34px;padding-bottom:34px;">
+        <div class="sec-head" style="margin-bottom:12px;">
+          <h2 class="h2">4つのジャンルと専門チャンネル<small>押すとサイト全体の棚が切り替わります</small></h2>
+        </div>
+        <div class="ch-grid" id="ch-grid"></div>
+        <div class="ch-banner" id="ch-banner"></div>
+      </section>
+    </div>
+
+    <!-- ピックアップ 2本見比べ窓 -->
+    <section class="sec" id="pickup" aria-labelledby="h-pick">
+      <div class="sec-head">
+        <h2 class="h2" id="h-pick">ピックアップ<small>3D紙面ジオラマ動画の見本</small></h2>
+        <span class="qtag"><i>Q</i><span>クリックするとその場で試作再生・出典確認ができます</span></span>
+      </div>
+      <div class="duo" id="pickup-duo"></div>
+      <div class="w-foot">
+        <button type="button" class="strip" id="btn-swap-pickup"><span>別の2本に入れ替える</span></button>
+      </div>
+    </section>
+
+    <!-- これまでの動画の棚 ＋ 真鍮おまかせダイヤル -->
+    <section class="sec" id="videos" aria-labelledby="h-vids">
+      <div class="sec-head">
+        <h2 class="h2" id="h-vids">標本棚の動画一覧<small><b id="video-count">0</b> 本</small></h2>
+      </div>
+      <div class="vtools">
+        <div class="seg" role="radiogroup" aria-label="表示切替">
+          <button type="button" data-view-btn="wall" aria-checked="true">一覧で見る</button>
+          <button type="button" data-view-btn="reel" aria-checked="false">横スライド</button>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="並べ替え">
+          <button type="button" data-sort-btn="new" aria-checked="true">新しい順</button>
+          <button type="button" data-sort-btn="old" aria-checked="false">古い順</button>
+          <button type="button" data-sort-btn="mix" aria-checked="false">混ぜる</button>
+        </div>
+        <label class="find">
+          <span aria-hidden="true">🔍</span>
+          <input id="find-input" type="search" placeholder="ことばで探す（980円・信号・マンホール・声…）" aria-label="ことばで探す">
+        </label>
+        <div class="knob-wrap">
+          <button type="button" class="knob" id="knob-btn" aria-label="ダイヤルを回しておまかせで1本選ぶ"></button>
+          <span class="knob-label">ダイヤルを回すと、<br>おまかせで1本</span>
+        </div>
+      </div>
+      <div class="shelf-grid" id="shelf-grid" data-view="wall"></div>
+    </section>
+
+    <!-- 全ジャンル対応「なぜ？」募集箱 -->
+    <section class="sec narrow" id="ask" aria-labelledby="h-ask">
+      <div class="sec-head">
+        <h2 class="h2" id="h-ask">世の中の「なぜ？」投函箱<small>全ジャンル募集・名前不要</small></h2>
+      </div>
+      <div class="pad">
+        <p style="margin:0 0 14px;color:var(--ink-sub);font-size:14.5px;">
+          日常でふと気になった疑問を、そのまま投函してください。「どのチャンネル向きか分からない」場合は<b>おまかせ自動仕分け</b>のままで大丈夫です。
+        </p>
+        <div class="prompt-chips" id="prompt-chips"></div>
+
+        <form id="ask-form" novalidate>
+          <label class="fl">
+            <span class="lb">どのチャンネルに近いですか？<em>迷ったら「おまかせ」のまま</em></span>
+            <select name="channel" id="ask-channel">
+              <option value="auto">おまかせ（質問内容から自動で担当チャンネルへ仕分け）</option>
+              <option value="money">数字でわかる老後とお金（お金・値段・確率・制度のなぜ）</option>
+              <option value="history">世界の分かれ道（歴史・地図・言葉・世界のなぜ）</option>
+              <option value="tech">AIのなぜ研究所【ゆっくり解説】（AI・PC・身近な技術のなぜ）</option>
+              <option value="animal">ねこいぬ日和・どうぶつ日和（犬猫・生き物のふしぎ）</option>
+            </select>
+          </label>
+
+          <label class="fl">
+            <span class="lb">動画で解き明かしてほしい「なぜ？」</span>
+            <textarea name="question" id="ask-question" rows="3" maxlength="600" required
+              placeholder="例：どうしてスーパーの値札は1,000円ではなく980円ばかりなの？"></textarea>
+          </label>
+
+          <label class="fl">
+            <span class="lb">そう思った場面・きっかけ<em>なくても大丈夫</em></span>
+            <textarea name="why" rows="2" maxlength="600"
+              placeholder="例：買い物をしていて、20円しか違わないのについカゴに入れてしまった時に気になりました。"></textarea>
+          </label>
+
+          <!-- スパム防止隠し欄 -->
+          <div style="position:absolute;left:-9999px;" aria-hidden="true">
+            <input type="text" name="website" tabindex="-1" autocomplete="off">
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+            <button type="submit" class="strip navy"><i class="tri"></i><span>この「なぜ？」を投函する</span></button>
+            <span style="font-size:12.5px;color:var(--ink-muted);">お名前やメールアドレスは不要です。</span>
+          </div>
+        </form>
+
+        <div class="stamp-box" id="stamp-box" role="status">
+          <div class="stamp-mark">標本室<br>受付印<br><span data-today></span></div>
+          <div id="stamp-msg" style="font-size:13.5px;line-height:1.6;"></div>
+        </div>
+      </div>
+
+      <h3 style="margin:30px 0 10px;font:800 18px/1.4 var(--font-serif);">最近届いた「なぜ？」の控え</h3>
+      <div class="inbox-preview" id="inbox-preview"></div>
+    </section>
+
+    <!-- 関連ストーリー・姉妹チャンネル案内（全7ch網羅） -->
+    <section class="sec narrow" aria-labelledby="h-sister" style="padding-top:10px;">
+      <div class="sec-head">
+        <h2 class="h2" id="h-sister">関連ストーリー・姉妹チャンネル</h2>
+      </div>
+      <div class="ch-grid">
+        <a class="ch-card" style="--ch-color:#8a5620;text-decoration:none;" href="https://www.youtube.com/channel/UC_YOUR_STORY_CHANNEL_ID" target="_blank" rel="noopener">
+          <span class="ch-badge">心温まる物語</span>
+          <b>朝7ほのぼのスマイル2ch風</b>
+          <span>人と犬猫の心温まる実話風エピソードを毎日お届け</span>
+        </a>
+        <a class="ch-card" style="--ch-color:#342c63;text-decoration:none;" href="https://www.youtube.com/channel/UC_YOUR_SUB_ANIMAL_CHANNEL_ID" target="_blank" rel="noopener">
+          <span class="ch-badge">世界の動物たち</span>
+          <b>どうぶつ日和</b>
+          <span>世界中の動物たちの珍行動と癒やし映像まとめ</span>
+        </a>
+        <a class="ch-card" style="--ch-color:#7a2e2e;text-decoration:none;" href="https://www.youtube.com/channel/UC_YOUR_MANGA_CHANNEL_ID" target="_blank" rel="noopener">
+          <span class="ch-badge">漫画ドラマ</span>
+          <b>AI漫画アニメ</b>
+          <span>仕事・働き方・家族の分かれ道を描くオリジナル漫画</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- お仕事のご依頼（消印スタンプ付き封筒） -->
+    <section class="sec narrow" id="work" aria-labelledby="h-work">
+      <div class="sec-head">
+        <h2 class="h2" id="h-work">お仕事・解説制作のご依頼</h2>
+      </div>
+      <div class="envelope">
+        <svg class="ev-mark" viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="45"/>
+          <path d="M7 37 H93 M7 63 H93"/>
+          <text x="50" y="29">なぜの標本室</text>
+          <text x="50" y="54" data-today>2026.12.13</text>
+          <text x="50" y="77">制作受付局</text>
+        </svg>
+        <p style="margin:0;font-size:12.5px;font-weight:700;color:var(--ink-muted);">宛先（全4チャンネル共通窓口）</p>
+        <p class="ev-addr" id="work-mail-text">naze.hyohon@gmail.com</p>
+        <p style="margin:4px 0 0;font-size:14px;color:var(--ink-sub);">
+          企業・サービス・技術の「しくみ解説ショート動画」制作、ジャンル別チャンネルでのタイアップ、教材映像のご相談を承っています。
+        </p>
+        <div class="ev-acts">
+          <a class="strip navy" href="#" id="work-mail-link"><i class="tri"></i><span>相談メールを作成する</span></a>
+          <button type="button" class="strip" id="work-mail-copy"><span>アドレスをコピー</span></button>
+          <span id="work-copy-status" role="status" style="align-self:center;font-size:13px;color:var(--red);font-weight:700;"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- スクロール距離を測る巻尺ギミック -->
+    <div class="measure" id="measure">
+      <i class="tape" aria-hidden="true"></i>
+      <p data-m1 style="margin:0 0 4px;"></p>
+      <p data-m2 style="margin:0;font-size:12.5px;"></p>
+    </div>
+  </main>
+
+  <footer class="ft">
+    <div class="ft-in">
+      <div>
+        <b style="font-family:var(--font-serif);font-size:18px;display:block;margin-bottom:4px;">なぜの標本室</b>
+        <span style="font-size:13px;opacity:0.8;">お金・歴史・身近なモノ・人の体 —— 4つの棚で世の中の「なぜ？」を解き明かす</span>
+      </div>
+      <nav class="ft-nav" aria-label="フッター案内">
+        <a href="./">ホーム</a>
+        <a href="#channels">4つの専門棚</a>
+        <a href="#videos">動画一覧</a>
+        <a href="#ask">テーマ募集</a>
+        <a href="about.html">この場所について</a>
+        <a href="#work">お仕事のご依頼</a>
+      </nav>
+    </div>
+    <div class="ft-low">
+      <span>各動画の論文・公的統計・画像ライセンスは動画概要欄および詳細カードに明記しています。</span>
+      <small>© 2026 なぜの標本室 All Rights Reserved.</small>
+    </div>
+  </footer>
+
+  <!-- 試作動画＆出典モーダル -->
+  <div class="modal" id="video-modal" role="dialog" aria-modal="true" aria-label="動画詳細">
+    <div class="modal-box" id="modal-body"></div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
